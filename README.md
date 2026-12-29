@@ -126,9 +126,10 @@ information and all the information saved in the config file.
 ### init command
 
 Initialize the repository to use gommitizen. It will create a file with the version of the project and 
-the first commit of the project.
+the first commit of the project. Existing `.version.json` files are preserved unless `--force` is explicitly supplied.
 
 **Flags:**
+- `--force`: Overwrite an existing version file.
 - `-`, `--bump-changelog`: Update changelog on bump
 
 - `-p`, `--prefix`: Select a prefix for the version file

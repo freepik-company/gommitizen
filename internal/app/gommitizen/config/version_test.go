@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -252,5 +253,31 @@ func TestRead(t *testing.T) {
 	}
 	if !reflect.DeepEqual(v, expected) {
 		t.Errorf("Read() = %v, want %v", v, expected)
+	}
+}
+
+func TestSaveNewPreservesExistingConfig(t *testing.T) {
+	v := NewConfigVersion(t.TempDir(), "1.0.0", "first", "alias")
+	if err := v.SaveNew(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(v.GetFilePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Version = "2.0.0"
+	if err := v.SaveNew(); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("want already exists, got %v", err)
+	}
+	after, err := os.ReadFile(v.GetFilePath())
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("config changed: %q, %v", after, err)
+	}
+	if err := v.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ReadConfigVersion(v.GetFilePath())
+	if err != nil || saved.Version != "2.0.0" {
+		t.Fatalf("replacement: %+v, %v", saved, err)
 	}
 }

@@ -66,6 +66,15 @@ func ReadConfigVersion(configVersionPath string) (*ConfigVersion, error) {
 }
 
 func (v *ConfigVersion) Save() error {
+	return v.save(os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
+}
+
+// SaveNew creates a config without replacing an existing path.
+func (v *ConfigVersion) SaveNew() error {
+	return v.save(os.O_WRONLY | os.O_CREATE | os.O_EXCL)
+}
+
+func (v *ConfigVersion) save(flags int) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return fmt.Errorf("parse struct to json: %v", err)
@@ -73,9 +82,17 @@ func (v *ConfigVersion) Save() error {
 
 	slog.Debug(fmt.Sprintf("saving config version in %s with data:\n%s", v.GetFilePath(), string(data)))
 
-	err = os.WriteFile(v.GetFilePath(), data, 0644)
+	f, err := os.OpenFile(v.GetFilePath(), flags, 0644)
 	if err != nil {
-		return fmt.Errorf("write file %s: %v", v.GetFilePath(), err)
+		return fmt.Errorf("open file %s: %w", v.GetFilePath(), err)
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return fmt.Errorf("write file %s: %w", v.GetFilePath(), writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close file %s: %w", v.GetFilePath(), closeErr)
 	}
 
 	return nil
