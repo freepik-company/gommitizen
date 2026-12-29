@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -237,7 +238,7 @@ func TestRead(t *testing.T) {
 	}
 
 	// Leer el archivo JSON usando la función Read
-	v, err := ReadConfigVersion(tempDir)
+	v, err := ReadConfigVersion(filePath)
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
 	}
@@ -252,5 +253,92 @@ func TestRead(t *testing.T) {
 	}
 	if !reflect.DeepEqual(v, expected) {
 		t.Errorf("Read() = %v, want %v", v, expected)
+	}
+}
+
+func TestSaveNewPreservesExistingConfig(t *testing.T) {
+	v := NewConfigVersion(t.TempDir(), "1.0.0", "first", "alias")
+	if err := v.SaveNew(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(v.GetFilePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Version = "2.0.0"
+	if err := v.SaveNew(); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("want already exists, got %v", err)
+	}
+	after, err := os.ReadFile(v.GetFilePath())
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("config changed: %q, %v", after, err)
+	}
+	if err := v.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ReadConfigVersion(v.GetFilePath())
+	if err != nil || saved.Version != "2.0.0" {
+		t.Fatalf("replacement: %+v, %v", saved, err)
+	}
+}
+
+type failingConfigFile struct {
+	*os.File
+	writeErr error
+	closeErr error
+}
+
+func (f failingConfigFile) Write(data []byte) (int, error) {
+	if f.writeErr != nil {
+		n, err := f.File.Write(data[:1])
+		if err != nil {
+			return n, err
+		}
+		return n, f.writeErr
+	}
+	return f.File.Write(data)
+}
+
+func (f failingConfigFile) Close() error {
+	if err := f.File.Close(); err != nil {
+		return err
+	}
+	return f.closeErr
+}
+
+func TestFailedConfigSave(t *testing.T) {
+	failure := errors.New("simulated I/O error")
+	for _, tc := range []struct {
+		name     string
+		flags    int
+		writeErr error
+		closeErr error
+	}{
+		{"partial write", os.O_EXCL, failure, nil},
+		{"close", os.O_EXCL, nil, failure},
+		{"non-exclusive", os.O_TRUNC, failure, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := NewConfigVersion(t.TempDir(), "1.0.0", "first", "alias")
+			path := v.GetFilePath()
+			flags := os.O_WRONLY | os.O_CREATE | tc.flags
+			f, err := os.OpenFile(path, flags, 0644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := failingConfigFile{File: f, writeErr: tc.writeErr, closeErr: tc.closeErr}
+			if err := v.writeAndClose(file, []byte("{}"), flags); !errors.Is(err, failure) {
+				t.Fatalf("expected original error, got %v", err)
+			}
+			if tc.flags == os.O_TRUNC {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("non-exclusive save removed config: %v", err)
+				}
+				return
+			}
+			if err := v.SaveNew(); err != nil {
+				t.Fatalf("retry after failed save: %v", err)
+			}
+		})
 	}
 }

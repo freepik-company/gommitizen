@@ -3,7 +3,9 @@ package config
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -66,6 +68,15 @@ func ReadConfigVersion(configVersionPath string) (*ConfigVersion, error) {
 }
 
 func (v *ConfigVersion) Save() error {
+	return v.save(os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
+}
+
+// SaveNew creates a config without replacing an existing path.
+func (v *ConfigVersion) SaveNew() error {
+	return v.save(os.O_WRONLY | os.O_CREATE | os.O_EXCL)
+}
+
+func (v *ConfigVersion) save(flags int) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return fmt.Errorf("parse struct to json: %v", err)
@@ -73,12 +84,29 @@ func (v *ConfigVersion) Save() error {
 
 	slog.Debug(fmt.Sprintf("saving config version in %s with data:\n%s", v.GetFilePath(), string(data)))
 
-	err = os.WriteFile(v.GetFilePath(), data, 0644)
+	f, err := os.OpenFile(v.GetFilePath(), flags, 0644)
 	if err != nil {
-		return fmt.Errorf("write file %s: %v", v.GetFilePath(), err)
+		return fmt.Errorf("open file %s: %w", v.GetFilePath(), err)
 	}
+	return v.writeAndClose(f, data, flags)
+}
 
-	return nil
+func (v *ConfigVersion) writeAndClose(f io.WriteCloser, data []byte, flags int) error {
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	var err error
+	if writeErr != nil {
+		err = fmt.Errorf("write file %s: %w", v.GetFilePath(), writeErr)
+	} else if closeErr != nil {
+		err = fmt.Errorf("close file %s: %w", v.GetFilePath(), closeErr)
+	}
+	// Only an exclusive create guarantees we didn't open an existing config.
+	if err != nil && flags&os.O_EXCL != 0 {
+		if removeErr := os.Remove(v.GetFilePath()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return errors.Join(err, removeErr)
+		}
+	}
+	return err
 }
 
 func (v *ConfigVersion) GetFilePath() string {
