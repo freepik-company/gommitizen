@@ -3,7 +3,9 @@ package config
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -86,16 +88,25 @@ func (v *ConfigVersion) save(flags int) error {
 	if err != nil {
 		return fmt.Errorf("open file %s: %w", v.GetFilePath(), err)
 	}
+	return v.writeAndClose(f, data, flags)
+}
+
+func (v *ConfigVersion) writeAndClose(f io.WriteCloser, data []byte, flags int) error {
 	_, writeErr := f.Write(data)
 	closeErr := f.Close()
+	var err error
 	if writeErr != nil {
-		return fmt.Errorf("write file %s: %w", v.GetFilePath(), writeErr)
+		err = fmt.Errorf("write file %s: %w", v.GetFilePath(), writeErr)
+	} else if closeErr != nil {
+		err = fmt.Errorf("close file %s: %w", v.GetFilePath(), closeErr)
 	}
-	if closeErr != nil {
-		return fmt.Errorf("close file %s: %w", v.GetFilePath(), closeErr)
+	// Only an exclusive create guarantees we didn't open an existing config.
+	if err != nil && flags&os.O_EXCL != 0 {
+		if removeErr := os.Remove(v.GetFilePath()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return errors.Join(err, removeErr)
+		}
 	}
-
-	return nil
+	return err
 }
 
 func (v *ConfigVersion) GetFilePath() string {
